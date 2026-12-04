@@ -206,8 +206,13 @@ export async function getDashboardData(
     timeframe = timeframeOrOptions;
   }
 
-  // 1. Ambil Stock Overview per SKU (Optimized Hash Map)
-  const stockOverview = await getStockOverview();
+  // 1. Ambil Stock Overview per SKU (mengikuti cut-off stok untuk saldo gudang & kesehatan stok)
+  const stockOverview = getStockOverview();
+  const currentStockByProductId = new Map(stockOverview.map((s) => [s.product_id, s]));
+
+  // 1b. Ambil rekap penjualan sepanjang waktu (tanpa cut-off) agar Produk Terlaris & Total Terjual
+  // konsisten dengan kartu Total Pesanan & Telah Terkirim.
+  const allTimeSalesOverview = getStockOverview({ cutoffDate: null });
 
   // --- STATS CARDS (via SQL Aggregate tanpa memuat seluruh baris data ke RAM) ---
   const [onlineStats] = await db
@@ -230,8 +235,8 @@ export async function getDashboardData(
   const total_shipped_orders = Number(onlineStats?.shipped || 0) + Number(offlineStats?.shipped || 0);
   const total_canceled_orders = Number(onlineStats?.canceled || 0) + Number(offlineStats?.canceled || 0);
 
-  // Total item terjual aktif (tidak termasuk canceled)
-  const total_items_sold = stockOverview.reduce((sum, s) => sum + s.total_sold, 0);
+  // Total item terjual aktif sepanjang waktu (tidak termasuk canceled)
+  const total_items_sold = allTimeSalesOverview.reduce((sum, s) => sum + s.total_sold, 0);
 
   // Total stok tersedia di gudang
   const total_available_stock = stockOverview.reduce((sum, s) => sum + Math.max(0, s.available_stock), 0);
@@ -296,25 +301,28 @@ export async function getDashboardData(
     }))
     .filter((c) => c.sku_count > 0 || c.total_in > 0);
 
-  // --- LIST BARANG PALING LAKU (TOP SELLING SKUS) ---
-  // Kirim seluruh produk yang memiliki penjualan aktif (online maupun offline)
-  // agar tab filter Online, Offline, dan Semua di frontend selalu akurat dan tidak terpotong.
-  const topSellingProducts = [...stockOverview]
+  // --- LIST BARANG PALING LAKU (TOP SELLING SKUS — SEPANJANG WAKTU) ---
+  // Kirim seluruh produk yang memiliki penjualan aktif (online maupun offline) sepanjang waktu,
+  // dengan sisa stok gudang tetap mengacu pada saldo stok aktif saat ini (stockOverview).
+  const topSellingProducts = [...allTimeSalesOverview]
     .filter((s) => s.total_sold > 0 || (s.online_sold ?? 0) > 0 || (s.offline_sold ?? 0) > 0)
     .sort((a, b) => b.total_sold - a.total_sold || (b.online_sold ?? 0) - (a.online_sold ?? 0))
-    .map((s) => ({
-      product_id: s.product_id,
-      seller_sku: s.seller_sku,
-      product_name: s.product_name,
-      category_name: s.category_name,
-      image_url: s.image_url,
-      label_color: s.label_color,
-      online_sold: s.online_sold ?? 0,
-      offline_sold: s.offline_sold ?? 0,
-      total_sold: s.total_sold,
-      available_stock: s.available_stock,
-      health_status: s.health_status,
-    }));
+    .map((s) => {
+      const current = currentStockByProductId.get(s.product_id);
+      return {
+        product_id: s.product_id,
+        seller_sku: s.seller_sku,
+        product_name: s.product_name,
+        category_name: s.category_name,
+        image_url: s.image_url,
+        label_color: s.label_color,
+        online_sold: s.online_sold ?? 0,
+        offline_sold: s.offline_sold ?? 0,
+        total_sold: s.total_sold,
+        available_stock: current?.available_stock ?? s.available_stock,
+        health_status: current?.health_status ?? s.health_status,
+      };
+    });
 
   return {
     cards: {

@@ -18,6 +18,7 @@ import {
   createStockMutation,
   getStockOverview,
   adjustDirectStock,
+  setStockCutoffDate,
 } from '../server/src/services/stockService.js';
 import {
   createOfflineOrder,
@@ -417,6 +418,21 @@ describe('Garment Mini-ERP Integration Tests', () => {
       expect(offlineRow?.offline_sold).toBe(50);
       expect(aliasedOnlineRow).toBeDefined();
       expect(aliasedOnlineRow?.online_sold).toBe(5);
+
+      // Verify all-time sales remain included in topSelling even when a future stock_cutoff_date is active
+      await setStockCutoffDate('2099-01-01T00:00:00.000Z');
+      try {
+        const summaryWithCutoff = await getDashboardData('7d');
+        const offlineRowAfterCutoff = summaryWithCutoff.topSelling.find(
+          (t) => t.seller_sku === offlineOnlySku
+        );
+        expect(offlineRowAfterCutoff).toBeDefined();
+        expect(offlineRowAfterCutoff?.offline_sold).toBe(50);
+        // Warehouse available stock still follows the active cutoff (0 after 2099 cutoff)
+        expect(offlineRowAfterCutoff?.available_stock).toBe(0);
+      } finally {
+        await setStockCutoffDate(null);
+      }
     });
   });
 

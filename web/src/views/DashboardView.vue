@@ -113,25 +113,40 @@ const selectedAlertStatus = ref<'all' | 'menipis' | 'berlebih' | 'habis' | 'norm
 
 // Filter Channel Produk Terlaris (Default: 'online' sesuai permintaan client)
 const topSellingChannel = ref<'online' | 'offline' | 'all'>('online');
+const showAllTopSelling = ref(false);
 
-const filteredTopSelling = computed(() => {
+const allFilteredTopSelling = computed(() => {
   const items = [...(data.value?.topSelling || [])];
   if (topSellingChannel.value === 'online') {
     return items
       .filter((it) => (it.online_sold ?? 0) > 0)
-      .sort((a, b) => (b.online_sold ?? 0) - (a.online_sold ?? 0))
-      .slice(0, 8);
+      .sort((a, b) => (b.online_sold ?? 0) - (a.online_sold ?? 0));
   } else if (topSellingChannel.value === 'offline') {
     return items
       .filter((it) => (it.offline_sold ?? 0) > 0)
-      .sort((a, b) => (b.offline_sold ?? 0) - (a.offline_sold ?? 0))
-      .slice(0, 8);
+      .sort((a, b) => (b.offline_sold ?? 0) - (a.offline_sold ?? 0));
   } else {
     return items
       .filter((it) => (it.total_sold ?? 0) > 0)
-      .sort((a, b) => (b.total_sold ?? 0) - (a.total_sold ?? 0))
-      .slice(0, 8);
+      .sort((a, b) => (b.total_sold ?? 0) - (a.total_sold ?? 0));
   }
+});
+
+const filteredTopSelling = computed(() => {
+  if (showAllTopSelling.value) return allFilteredTopSelling.value;
+  return allFilteredTopSelling.value.slice(0, 8);
+});
+
+const topSellingTotalPcs = computed(() => {
+  return allFilteredTopSelling.value.reduce((sum, it) => {
+    const qty =
+      topSellingChannel.value === 'online'
+        ? (it.online_sold ?? 0)
+        : topSellingChannel.value === 'offline'
+          ? (it.offline_sold ?? 0)
+          : it.total_sold;
+    return sum + qty;
+  }, 0);
 });
 
 const filteredAlerts = computed(() => {
@@ -944,7 +959,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="mt-4 divide-y divide-slate-100">
+        <div
+          class="mt-4 divide-y divide-slate-100"
+          :class="showAllTopSelling ? 'max-h-[420px] overflow-y-auto pr-1' : ''"
+        >
           <div
             v-for="(item, idx) in filteredTopSelling"
             :key="item.seller_sku"
@@ -998,6 +1016,26 @@ onBeforeUnmount(() => {
           <div v-if="!filteredTopSelling.length" class="text-xs text-slate-400 text-center py-6">
             Belum ada data penjualan pada channel ini.
           </div>
+        </div>
+
+        <div
+          v-if="allFilteredTopSelling.length > 0"
+          class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs gap-2"
+        >
+          <span class="text-slate-500">
+            Total ({{ allFilteredTopSelling.length }} SKU):
+            <strong class="font-mono font-bold text-slate-900 tabular-nums">
+              {{ topSellingTotalPcs.toLocaleString('id-ID') }} pcs
+            </strong>
+          </span>
+          <button
+            v-if="allFilteredTopSelling.length > 8"
+            type="button"
+            @click="showAllTopSelling = !showAllTopSelling"
+            class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition cursor-pointer shrink-0"
+          >
+            {{ showAllTopSelling ? 'Tampilkan 8 Teratas' : `Lihat Semua (${allFilteredTopSelling.length})` }}
+          </button>
         </div>
       </div>
 
