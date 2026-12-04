@@ -2,6 +2,9 @@ import { describe, expect, it, beforeAll } from 'vitest';
 import { db } from '../server/src/db/client.js';
 import {
   users,
+  batches,
+  orders,
+  order_items,
 } from '../server/src/db/schema.js';
 import {
   getCategories,
@@ -341,6 +344,79 @@ describe('Garment Mini-ERP Integration Tests', () => {
         expect(alert.health_action).toBeDefined();
         expect(alert.health_action.length).toBeGreaterThan(5);
       }
+    });
+
+    it('retains offline bestsellers in topSelling even when many SKUs have online sales', async () => {
+      const prefix = `TOPTEST-${Date.now()}`;
+      const offlineOnlySku = `${prefix}-OFFLINE`;
+      await createProduct({
+        seller_sku: offlineOnlySku,
+        name: 'Offline Bestseller',
+        category_id: testCategoryId,
+      });
+
+      // Create 12 SKUs with offline_sold = 0 and small sales so total > 10
+      const batch = db
+        .insert(batches)
+        .values({
+          name: `Batch ${prefix}`,
+          source_filename: 'test.pdf',
+          pdf_path: 'test.pdf',
+          created_by: testUserId,
+        })
+        .returning()
+        .get();
+
+      for (let i = 1; i <= 11; i++) {
+        const sku = `${prefix}-ON-${i}`;
+        await createProduct({
+          seller_sku: sku,
+          sku_temp: `${prefix}-ALIAS-${i}`,
+          name: `Online SKU ${i}`,
+          category_id: testCategoryId,
+        });
+        const ord = db
+          .insert(orders)
+          .values({
+            batch_id: batch.id,
+            resi: `RESI-${prefix}-${i}`,
+            order_id: `ORD-${prefix}-${i}`,
+            courier: 'J&T',
+            service: 'EZ',
+            recipient_name: 'Buyer',
+            recipient_address: 'Alamat',
+            status: 'dikirim',
+          })
+          .returning()
+          .get();
+        db.insert(order_items)
+          .values({
+            order_id: ord.id,
+            product_name: `Online SKU ${i}`,
+            sku: `Varian ${i}`,
+            seller_sku: i === 1 ? `${prefix}-ALIAS-1` : sku,
+            qty: 5,
+          })
+          .run();
+      }
+
+      // Offline-only product sells 50 pcs
+      await createOfflineOrder({
+        order_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Grosir Offline',
+        status: 'selesai',
+        userId: testUserId,
+        items: [{ seller_sku: offlineOnlySku, qty: 50, price: 80000 }],
+      });
+
+      const summary = await getDashboardData('7d');
+      const offlineRow = summary.topSelling.find((t) => t.seller_sku === offlineOnlySku);
+      const aliasedOnlineRow = summary.topSelling.find((t) => t.seller_sku === `${prefix}-ON-1`);
+
+      expect(offlineRow).toBeDefined();
+      expect(offlineRow?.offline_sold).toBe(50);
+      expect(aliasedOnlineRow).toBeDefined();
+      expect(aliasedOnlineRow?.online_sold).toBe(5);
     });
   });
 

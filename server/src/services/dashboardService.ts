@@ -297,9 +297,11 @@ export async function getDashboardData(
     .filter((c) => c.sku_count > 0 || c.total_in > 0);
 
   // --- LIST BARANG PALING LAKU (TOP SELLING SKUS) ---
+  // Kirim seluruh produk yang memiliki penjualan aktif (online maupun offline)
+  // agar tab filter Online, Offline, dan Semua di frontend selalu akurat dan tidak terpotong.
   const topSellingProducts = [...stockOverview]
-    .sort((a, b) => (b.online_sold ?? b.total_sold) - (a.online_sold ?? a.total_sold))
-    .slice(0, 10)
+    .filter((s) => s.total_sold > 0 || (s.online_sold ?? 0) > 0 || (s.offline_sold ?? 0) > 0)
+    .sort((a, b) => b.total_sold - a.total_sold || (b.online_sold ?? 0) - (a.online_sold ?? 0))
     .map((s) => ({
       product_id: s.product_id,
       seller_sku: s.seller_sku,

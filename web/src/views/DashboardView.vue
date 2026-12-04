@@ -118,7 +118,7 @@ const filteredTopSelling = computed(() => {
   const items = [...(data.value?.topSelling || [])];
   if (topSellingChannel.value === 'online') {
     return items
-      .filter((it) => (it.online_sold ?? 0) > 0 || (it.total_sold ?? 0) > 0)
+      .filter((it) => (it.online_sold ?? 0) > 0)
       .sort((a, b) => (b.online_sold ?? 0) - (a.online_sold ?? 0))
       .slice(0, 8);
   } else if (topSellingChannel.value === 'offline') {
@@ -128,6 +128,7 @@ const filteredTopSelling = computed(() => {
       .slice(0, 8);
   } else {
     return items
+      .filter((it) => (it.total_sold ?? 0) > 0)
       .sort((a, b) => (b.total_sold ?? 0) - (a.total_sold ?? 0))
       .slice(0, 8);
   }
@@ -534,22 +535,49 @@ function renderCategoryChart() {
   });
 }
 
-async function fetchDashboard() {
-  isLoading.value = true;
+let isSilentRefreshing = false;
+let autoRefreshInterval: ReturnType<typeof setInterval> | null = null;
+let lastSalesTrendHash = '';
+let lastCategoryChartHash = '';
+
+async function fetchDashboard(silent = false) {
+  if (silent) {
+    if (isSilentRefreshing || isLoading.value || document.visibilityState === 'hidden') return;
+    isSilentRefreshing = true;
+  } else {
+    isLoading.value = true;
+  }
   try {
     const params = new URLSearchParams();
     if (chartStartDate.value) params.append('startDate', chartStartDate.value);
     if (chartEndDate.value) params.append('endDate', chartEndDate.value);
 
     const res = await api.get<DashboardData>(`/api/dashboard/summary?${params.toString()}`);
+    const nextSalesHash = JSON.stringify(res.salesTrend || []);
+    const nextCategoryHash = JSON.stringify({
+      stockByCategory: res.stockByCategory || [],
+      healthAlerts: res.healthAlerts || [],
+    });
+
     data.value = res;
     await nextTick();
-    renderSalesChart();
-    renderCategoryChart();
+
+    if (!silent || nextSalesHash !== lastSalesTrendHash) {
+      lastSalesTrendHash = nextSalesHash;
+      renderSalesChart();
+    }
+    if (!silent || nextCategoryHash !== lastCategoryChartHash) {
+      lastCategoryChartHash = nextCategoryHash;
+      renderCategoryChart();
+    }
   } catch (err) {
-    console.error('Gagal mengambil data dashboard:', err);
+    if (!silent) console.error('Gagal mengambil data dashboard:', err);
   } finally {
-    isLoading.value = false;
+    if (silent) {
+      isSilentRefreshing = false;
+    } else {
+      isLoading.value = false;
+    }
   }
 }
 
@@ -565,6 +593,7 @@ async function fetchSalesTrend() {
     );
     if (data.value) {
       data.value.salesTrend = res.dataPoints || [];
+      lastSalesTrendHash = JSON.stringify(data.value.salesTrend);
     }
     await nextTick();
     renderSalesChart();
@@ -575,15 +604,32 @@ async function fetchSalesTrend() {
   }
 }
 
+function handleWindowFocusOrVisible() {
+  if (document.visibilityState === 'visible') {
+    fetchDashboard(true);
+  }
+}
+
 watch([chartStartDate, chartEndDate], () => {
   fetchSalesTrend();
 });
 
 onMounted(() => {
   fetchDashboard();
+  autoRefreshInterval = setInterval(() => {
+    fetchDashboard(true);
+  }, 30_000);
+  window.addEventListener('focus', handleWindowFocusOrVisible);
+  document.addEventListener('visibilitychange', handleWindowFocusOrVisible);
 });
 
 onBeforeUnmount(() => {
+  if (autoRefreshInterval) {
+    clearInterval(autoRefreshInterval);
+    autoRefreshInterval = null;
+  }
+  window.removeEventListener('focus', handleWindowFocusOrVisible);
+  document.removeEventListener('visibilitychange', handleWindowFocusOrVisible);
   if (salesChartInstance) {
     salesChartInstance.destroy();
     salesChartInstance = null;
